@@ -1,0 +1,199 @@
+import sys
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget,
+                             QPushButton, QLabel, QProgressBar)
+from PyQt5.QtCore import QTimer, Qt
+from PyQt5.QtGui import QPainter, QPen, QColor
+
+class TankData:
+    def __init__(self, name, level=0, temp=20.0):
+        self.name = name
+        self.level = level
+        self.temperature = temp
+
+class TankWidget(QWidget):
+    def __init__(self, parent, tank_data, x, y):
+        super().__init__(parent)
+        self.data = tank_data
+        self.setGeometry(x, y, 100, 180)
+
+        self.bar = QProgressBar(self)
+        self.bar.setOrientation(Qt.Vertical)
+        self.bar.setGeometry(20, 0, 60, 120)
+        self.bar.setRange(0, 100)
+        self.bar.setTextVisible(False)
+        self.bar.setStyleSheet("""QProgressBar::chunk { background-color: #3498db; }QProgressBar { border: 2px solid #555; background: #eee; }""")
+
+        self.label = QLabel(self)
+        self.label.setGeometry(0, 125, 100, 45)
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setStyleSheet("font-weight: bold; font-size: 10px; background: transparent;")
+
+    def refresh(self):
+        self.bar.setValue(int(self.data.level))
+        self.label.setText(f"{self.data.name}\n{self.data.level:.0f}%\n{self.data.temperature:.1f}°C")
+
+class ProcessView(QWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.app = parent
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        pen_idle = QPen(QColor(180, 180, 180), 8)
+        pen_active = QPen(QColor(52, 152, 219), 8)
+
+        painter.setPen(pen_active if self.app.valve_in else pen_idle)
+        painter.drawLine(0, 180, 120, 180)
+
+        painter.setPen(pen_active if self.app.pump_active else pen_idle)
+        painter.drawLine(150, 270, 300, 270)
+
+        is_flowing_b = self.app.pump_active and self.app.route == "B"
+        painter.setPen(pen_active if is_flowing_b else pen_idle)
+        painter.drawLine(300, 270, 300, 100)
+        painter.drawLine(300, 100, 420, 100)
+
+        is_flowing_c = self.app.pump_active and self.app.route == "C"
+        painter.setPen(pen_active if is_flowing_c else pen_idle)
+        painter.drawLine(300, 270, 300, 350)
+        painter.drawLine(300, 350, 420, 350)
+
+        painter.setPen(pen_active if self.app.valve_b else pen_idle)
+        painter.drawLine(480, 100, 600, 100)
+        painter.drawLine(600, 100, 600, 200)
+        painter.drawLine(600, 200, 720, 200)
+
+        painter.setPen(pen_active if self.app.valve_c else pen_idle)
+        painter.drawLine(480, 350, 600, 350)
+        painter.drawLine(600, 350, 600, 200)
+
+        painter.setPen(pen_active if self.app.valve_out else pen_idle)
+        painter.drawLine(750, 270, 750, 650)
+
+class SimulationApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Symulacja SCADA - Bilans Cieplny")
+        self.setFixedSize(950, 700)
+        self.pump_active = False
+        self.heater_active = False
+        self.valve_in = False
+        self.valve_out = False
+        self.valve_b = False
+        self.valve_c = False
+        self.route = "B"
+        self.tanks_data = [
+            TankData("Zbiornik A", level=10, temp=20.0),
+            TankData("Zbiornik B", level=0, temp=20.0),
+            TankData("Zbiornik C", level=0, temp=20.0),
+            TankData("Zbiornik D", level=0, temp=20.0)
+        ]
+        self.init_ui()
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.update_simulation)
+        self.timer.start(100)
+
+    def init_ui(self):
+        self.view = ProcessView(self)
+        self.setCentralWidget(self.view)
+        self.tw_a = TankWidget(self.view, self.tanks_data[0], 100, 150)
+        self.tw_b = TankWidget(self.view, self.tanks_data[1], 400, 50)
+        self.tw_c = TankWidget(self.view, self.tanks_data[2], 400, 300)
+        self.tw_d = TankWidget(self.view, self.tanks_data[3], 700, 150)
+        self.tank_widgets = [self.tw_a, self.tw_b, self.tw_c, self.tw_d]
+        self.btn_vin = QPushButton("WLOT", self.view)
+        self.btn_vin.setGeometry(20, 140, 80, 40)
+        self.btn_vin.setCheckable(True)
+        self.btn_vin.clicked.connect(self.toggle_devices)
+        self.btn_pump = QPushButton("POMPA", self.view)
+        self.btn_pump.setGeometry(100, 340, 100, 40)
+        self.btn_pump.setCheckable(True)
+        self.btn_pump.clicked.connect(self.toggle_devices)
+        self.btn_heater = QPushButton("GRZAŁKA", self.view)
+        self.btn_heater.setGeometry(100, 390, 100, 40)
+        self.btn_heater.setCheckable(True)
+        self.btn_heater.clicked.connect(self.toggle_devices)
+        self.btn_route = QPushButton("B", self.view)
+        self.btn_route.setGeometry(250, 250, 100, 40)
+        self.btn_route.clicked.connect(self.toggle_route)
+        self.btn_vb = QPushButton("B->D", self.view)
+        self.btn_vb.setGeometry(510, 80, 90, 30)
+        self.btn_vb.setCheckable(True)
+        self.btn_vb.clicked.connect(self.toggle_devices)
+        self.btn_vc = QPushButton("C->D", self.view)
+        self.btn_vc.setGeometry(510, 330, 90, 30)
+        self.btn_vc.setCheckable(True)
+        self.btn_vc.clicked.connect(self.toggle_devices)
+        self.btn_vout = QPushButton("WYLOT", self.view)
+        self.btn_vout.setGeometry(700, 340, 100, 40)
+        self.btn_vout.setCheckable(True)
+        self.btn_vout.clicked.connect(self.toggle_devices)
+
+    def toggle_devices(self):
+        self.valve_in = self.btn_vin.isChecked()
+        self.pump_active = self.btn_pump.isChecked()
+        self.heater_active = self.btn_heater.isChecked()
+        self.valve_b = self.btn_vb.isChecked()
+        self.valve_c = self.btn_vc.isChecked()
+        self.valve_out = self.btn_vout.isChecked()
+        self.view.update()
+
+    def toggle_route(self):
+        self.route = "C" if self.route == "B" else "B"
+        self.btn_route.setText(f"{self.route}")
+        self.view.update()
+
+    def mix_fluid(self, target_tank_idx, added_vol, added_temp):
+        tank = self.tanks_data[target_tank_idx]
+        if tank.level + added_vol <= 0: return
+        total_heat = (tank.level * tank.temperature) + (added_vol * added_temp)
+        tank.level += added_vol
+        if tank.level > 100:
+            tank.level = 100
+        else:
+            tank.temperature = total_heat / tank.level
+
+    def update_simulation(self):
+        if self.valve_in:
+            if self.tanks_data[0].level < 100:
+                self.mix_fluid(0, 0.5, 10.0)
+        if self.heater_active and self.tanks_data[0].level > 0:
+            self.tanks_data[0].temperature = min(100, self.tanks_data[0].temperature + 0.5)
+        elif not self.heater_active:
+            self.tanks_data[0].temperature = max(20, self.tanks_data[0].temperature - 0.05)
+        if self.pump_active:
+            if self.tanks_data[0].level <= 0:
+                self.pump_active = False
+                self.btn_pump.setChecked(False)
+                self.view.update()
+            else:
+                transfer_vol = 0.5
+                current_temp_a = self.tanks_data[0].temperature
+                self.tanks_data[0].level -= transfer_vol
+                target_idx = 1 if self.route == "B" else 2
+                if self.tanks_data[target_idx].level < 100:
+                    self.mix_fluid(target_idx, transfer_vol, current_temp_a)
+        if self.valve_b and self.tanks_data[1].level > 0:
+            transfer_vol = 0.5
+            temp_b = self.tanks_data[1].temperature
+            self.tanks_data[1].level -= transfer_vol
+            if self.tanks_data[3].level < 100:
+                self.mix_fluid(3, transfer_vol, temp_b)
+        if self.valve_c and self.tanks_data[2].level > 0:
+            transfer_vol = 0.5
+            temp_c = self.tanks_data[2].temperature
+            self.tanks_data[2].level -= transfer_vol
+            if self.tanks_data[3].level < 100:
+                self.mix_fluid(3, transfer_vol, temp_c)
+        if self.valve_out and self.tanks_data[3].level > 0:
+            self.tanks_data[3].level -= 0.8
+        for tw in self.tank_widgets:
+            tw.refresh()
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = SimulationApp()
+    window.show()
+    sys.exit(app.exec_())
